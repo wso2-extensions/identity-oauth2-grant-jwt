@@ -31,7 +31,6 @@ import org.apache.commons.lang.ArrayUtils;
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import net.minidev.json.JSONArray;
 
 import java.security.cert.CertificateExpiredException;
 import java.security.cert.CertificateNotYetValidException;
@@ -585,7 +584,7 @@ public class JWTBearerGrantHandler extends AbstractAuthorizationGrantHandler {
             }
             if (!isRegisteredClaim) {
                 Object value = entry.getValue();
-                if (value instanceof JSONArray) {
+                if (value instanceof Collection) {
                     String multiValueSeparator = FrameworkUtils.getMultiAttributeSeparator();
                     String multiValuesWithSeparator = StringUtils.join((Collection) value, multiValueSeparator);
                     customClaimMap.put(entry.getKey(), multiValuesWithSeparator);

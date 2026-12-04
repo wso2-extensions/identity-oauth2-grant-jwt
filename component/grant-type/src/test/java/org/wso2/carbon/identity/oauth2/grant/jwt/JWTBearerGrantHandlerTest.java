@@ -18,6 +18,8 @@
 
 package org.wso2.carbon.identity.oauth2.grant.jwt;
 
+import com.nimbusds.jwt.JWTClaimsSet;
+import org.apache.commons.lang.StringUtils;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
@@ -27,6 +29,7 @@ import org.testng.annotations.BeforeClass;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import org.wso2.carbon.identity.application.authentication.framework.model.AuthenticatedUser;
+import org.wso2.carbon.identity.application.authentication.framework.util.FrameworkUtils;
 import org.wso2.carbon.identity.application.common.IdentityApplicationManagementException;
 import org.wso2.carbon.identity.application.common.model.IdentityProvider;
 import org.wso2.carbon.identity.application.common.model.LocalAndOutboundAuthenticationConfig;
@@ -43,6 +46,7 @@ import org.wso2.carbon.identity.oauth2.util.OAuth2Util;
 import java.lang.reflect.Method;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -55,6 +59,7 @@ import static org.wso2.carbon.user.core.constants.UserCoreClaimConstants.USER_ID
  */
 public class JWTBearerGrantHandlerTest {
 
+    private static final String MULTI_ATTRIBUTE_SEPARATOR = ",,,";
     private final IdentityProvider residentIdp = new IdentityProvider();
     private final ServiceProvider serviceProvider = new ServiceProvider();
     private final LocalAndOutboundAuthenticationConfig config = new LocalAndOutboundAuthenticationConfig();
@@ -71,7 +76,8 @@ public class JWTBearerGrantHandlerTest {
     public void testCustomClaims(Map<String, Object> customClaims) {
 
         try (MockedStatic<OAuthServerConfiguration> mockedOAuthConfig =
-                     Mockito.mockStatic(OAuthServerConfiguration.class)) {
+                     Mockito.mockStatic(OAuthServerConfiguration.class);
+             MockedStatic<FrameworkUtils> mockedFrameworkUtils = mockFrameworkUtils()) {
 
             OAuthServerConfiguration mockOauthServerConfig = Mockito.mock(OAuthServerConfiguration.class);
             OauthTokenIssuer identityOauthTokenIssuer = Mockito.mock(OauthTokenIssuer.class);
@@ -82,10 +88,40 @@ public class JWTBearerGrantHandlerTest {
             JWTBearerGrantHandler jwtBearerGrantHandler = new JWTBearerGrantHandler();
             Map<String, String> customClaimsMap = jwtBearerGrantHandler.getCustomClaims(customClaims);
 
+            String separator = MULTI_ATTRIBUTE_SEPARATOR;
             for (Map.Entry<String, Object> entry : customClaims.entrySet()) {
-                Assert.assertEquals(customClaimsMap.get(entry.getKey()), entry.getValue().toString(),
+                Object value = entry.getValue();
+                String expected = value instanceof Collection ?
+                        StringUtils.join((Collection<?>) value, separator) : value.toString();
+                Assert.assertEquals(customClaimsMap.get(entry.getKey()), expected,
                         "Custom claim map creation failed");
             }
+        }
+    }
+
+    @Test(description = "Test that JSON array claims parsed from a JWT are split into separate values")
+    public void testGetCustomClaimsWithJsonArrayClaims() throws Exception {
+
+        try (MockedStatic<OAuthServerConfiguration> mockedOAuthConfig =
+                     Mockito.mockStatic(OAuthServerConfiguration.class);
+             MockedStatic<FrameworkUtils> mockedFrameworkUtils = mockFrameworkUtils()) {
+
+            OAuthServerConfiguration mockOauthServerConfig = Mockito.mock(OAuthServerConfiguration.class);
+            OauthTokenIssuer identityOauthTokenIssuer = Mockito.mock(OauthTokenIssuer.class);
+            mockedOAuthConfig.when(OAuthServerConfiguration::getInstance).thenReturn(mockOauthServerConfig);
+            Mockito.when(mockOauthServerConfig.getIdentityOauthTokenIssuer()).thenReturn(identityOauthTokenIssuer);
+
+            JWTClaimsSet claimsSet = JWTClaimsSet.parse("{\"sub\":\"user1\",\"groups\":[\"TEST_GROUP\"]," +
+                    "\"roles\":[\"role1\",\"role2\"],\"department\":\"sales\"}");
+
+            JWTBearerGrantHandler jwtBearerGrantHandler = new JWTBearerGrantHandler();
+            Map<String, String> customClaimsMap = jwtBearerGrantHandler.getCustomClaims(claimsSet.getClaims());
+
+            String separator = MULTI_ATTRIBUTE_SEPARATOR;
+            Assert.assertEquals(customClaimsMap.get("groups"), "TEST_GROUP");
+            Assert.assertEquals(customClaimsMap.get("roles"), "role1" + separator + "role2");
+            Assert.assertEquals(customClaimsMap.get("department"), "sales");
+            Assert.assertFalse(customClaimsMap.containsKey("sub"), "Registered claims should not be included.");
         }
     }
 
@@ -97,7 +133,8 @@ public class JWTBearerGrantHandlerTest {
 
         try (MockedStatic<ClaimsUtil> mockedClaimsUtil = Mockito.mockStatic(ClaimsUtil.class);
                 MockedStatic<OAuthServerConfiguration> mockedOAuthConfig =
-                        Mockito.mockStatic(OAuthServerConfiguration.class)) {
+                        Mockito.mockStatic(OAuthServerConfiguration.class);
+                MockedStatic<FrameworkUtils> mockedFrameworkUtils = mockFrameworkUtils()) {
 
             mockedClaimsUtil.when(() -> ClaimsUtil.handleClaimMapping(
                     Mockito.any(IdentityProvider.class),
@@ -133,6 +170,14 @@ public class JWTBearerGrantHandlerTest {
             Assert.assertNotNull(oAuthTokenReqMessageContext.getAuthorizedUser(),
                     "After setting custom claims authorized user is null");
         }
+    }
+
+    private MockedStatic<FrameworkUtils> mockFrameworkUtils() {
+
+        MockedStatic<FrameworkUtils> mockedFrameworkUtils = Mockito.mockStatic(FrameworkUtils.class);
+        mockedFrameworkUtils.when(FrameworkUtils::getMultiAttributeSeparator).thenReturn(MULTI_ATTRIBUTE_SEPARATOR);
+        mockedFrameworkUtils.when(() -> FrameworkUtils.buildClaimMappings(Mockito.anyMap())).thenCallRealMethod();
+        return mockedFrameworkUtils;
     }
 
     @SuppressWarnings("unchecked")
